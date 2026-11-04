@@ -7,10 +7,23 @@
 #import "FBMonitoringStreamHandler.h"
 #import "FBAuthorizationStatusHandler.h"
 
+@class DchsFlutterBeaconPlugin;
+
+/// Streams broadcasting on/off transitions to Dart.
+@interface FBBroadcastStateHandler : NSObject<FlutterStreamHandler>
+@property (weak, nonatomic) DchsFlutterBeaconPlugin *plugin;
+@end
+
 @interface DchsFlutterBeaconPlugin() <CLLocationManagerDelegate, CBCentralManagerDelegate, CBPeripheralManagerDelegate>
 
 @property (assign, nonatomic) CLAuthorizationStatus defaultLocationAuthorizationType;
 @property (assign) BOOL shouldStartAdvertise;
+@property (assign) NSUInteger broadcastAttempt;
+@property (assign) BOOL advertiseRequestInFlight;
+@property (assign) BOOL advertiseRequestQueued;
+@property (assign) BOOL publishedBroadcastState;
+@property (copy, nonatomic, nullable) FlutterEventSink broadcastStateSink;
+@property (strong, nonatomic) FBBroadcastStateHandler *broadcastStateHandler;
 
 @property (strong, nonatomic) CLLocationManager *locationManager;
 @property (strong, nonatomic) CBCentralManager *bluetoothManager;
@@ -29,6 +42,8 @@
 @property FlutterResult flutterBroadcastResult;
 
 @end
+
+static const NSTimeInterval kBroadcastStartTimeout = 10.0;
 
 @implementation DchsFlutterBeaconPlugin
 + (void)registerWithRegistrar:(NSObject<FlutterPluginRegistrar>*)registrar {
@@ -60,6 +75,13 @@
     [FlutterEventChannel eventChannelWithName:@"flutter_authorization_status_changed"
                               binaryMessenger:[registrar messenger]];
     [streamChannelAuthorization setStreamHandler:instance.authorizationHandler];
+
+    instance.broadcastStateHandler = [[FBBroadcastStateHandler alloc] init];
+    instance.broadcastStateHandler.plugin = instance;
+    FlutterEventChannel* streamChannelBroadcastState =
+    [FlutterEventChannel eventChannelWithName:@"flutter_broadcast_state_changed"
+                              binaryMessenger:[registrar messenger]];
+    [streamChannelBroadcastState setStreamHandler:instance.broadcastStateHandler];
 }
 
 - (id)init {
@@ -245,15 +267,16 @@
     }
     
     if ([@"startBroadcast" isEqualToString:call.method]) {
-        self.flutterBroadcastResult = result;
-        [self startBroadcast:call.arguments];
+        [self startBroadcast:call.arguments result:result];
         return;
     }
     
     if ([@"stopBroadcast" isEqualToString:call.method]) {
+        [self failPendingBroadcastWithMessage:@"Broadcast was stopped before it started"];
         if (self.peripheralManager) {
             [self.peripheralManager stopAdvertising];
         }
+        [self publishBroadcastState];
         result(nil);
         return;
     }
@@ -268,7 +291,10 @@
     }
     
     if ([@"isBroadcastSupported" isEqualToString:call.method]) {
-        result(@(YES));
+        // Only an existing manager knows the hardware state; creating one here
+        // would trigger the Bluetooth permission prompt.
+        BOOL unsupported = self.peripheralManager && self.peripheralManager.state == CBManagerStateUnsupported;
+        result(@(!unsupported));
         return;
     }
     
@@ -290,17 +316,127 @@
     }
 }
 
-- (void) startBroadcast:(id)arguments {
+- (void) startBroadcast:(id)arguments result:(FlutterResult)result {
+    if (self.flutterBroadcastResult) {
+        result([FlutterError errorWithCode:@"Broadcast" message:@"ALREADY_STARTING" details:nil]);
+        return;
+    }
+    if (![arguments isKindOfClass:[NSDictionary class]]) {
+        result([FlutterError errorWithCode:@"Broadcast" message:@"Invalid parameter" details:nil]);
+        return;
+    }
+
     NSDictionary *dict = arguments;
+    CLBeaconRegion *region = [FBUtils regionFromDictionary:dict];
+    if (!region) {
+        result([FlutterError errorWithCode:@"Broadcast"
+                                   message:@"Invalid beacon: proximityUUID must be a UUID, major/minor in 0..65535 and identifier set"
+                                   details:nil]);
+        return;
+    }
     NSNumber *measuredPower = nil;
-    if (dict[@"txPower"] != [NSNull null]) {
+    if ([dict[@"txPower"] isKindOfClass:[NSNumber class]]) {
         measuredPower = dict[@"txPower"];
     }
-    CLBeaconRegion *region = [FBUtils regionFromDictionary:dict];
-    
-    self.shouldStartAdvertise = YES;
+
+    self.flutterBroadcastResult = result;
     self.beaconPeripheralData = [region peripheralDataWithMeasuredPower:measuredPower];
-    self.peripheralManager = [[CBPeripheralManager alloc] initWithDelegate:self queue:nil];
+
+    // Reuse one manager: a new one per start leaked the previous advertisement.
+    if (!self.peripheralManager) {
+        self.shouldStartAdvertise = YES;
+        self.peripheralManager = [[CBPeripheralManager alloc] initWithDelegate:self queue:nil];
+        return;
+    }
+    [self advertiseWhenPoweredOn:self.peripheralManager];
+}
+
+- (void) advertiseWhenPoweredOn:(CBPeripheralManager *)peripheral {
+    switch (peripheral.state) {
+        case CBManagerStatePoweredOn:
+            self.shouldStartAdvertise = NO;
+            [self scheduleBroadcastStartTimeout];
+            if (self.advertiseRequestInFlight) {
+                // didStartAdvertising carries no request id, so never overlap requests:
+                // the answer to the earlier one issues this request.
+                self.advertiseRequestQueued = YES;
+                break;
+            }
+            [self requestAdvertising:peripheral];
+            break;
+        case CBManagerStatePoweredOff:
+            [self failPendingBroadcastWithMessage:@"BLUETOOTH_OFF"];
+            break;
+        case CBManagerStateUnauthorized:
+            [self failPendingBroadcastWithMessage:@"BLUETOOTH_UNAUTHORIZED"];
+            break;
+        case CBManagerStateUnsupported:
+            [self failPendingBroadcastWithMessage:@"BLUETOOTH_UNSUPPORTED"];
+            break;
+        default:
+            // Unknown or resetting: wait for the next state update; the start timeout is the backstop.
+            self.shouldStartAdvertise = YES;
+            break;
+    }
+}
+
+// Starts only once the radio is asked to advertise, so time spent in the
+// Bluetooth permission prompt never counts against it.
+- (void) scheduleBroadcastStartTimeout {
+    NSUInteger attempt = ++self.broadcastAttempt;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kBroadcastStartTimeout * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        DchsFlutterBeaconPlugin *strongSelf = weakSelf;
+        if (!strongSelf || attempt != strongSelf.broadcastAttempt || !strongSelf.flutterBroadcastResult) {
+            return;
+        }
+        [strongSelf.peripheralManager stopAdvertising];
+        // A request that never answered must not swallow the next start's callback.
+        // Treat the unanswered request as dead so later starts are not blocked forever.
+        // Residual risk: Core Bluetooth answering it more than 10 s late after a new start.
+        strongSelf.advertiseRequestInFlight = NO;
+        [strongSelf failPendingBroadcastWithMessage:@"START_TIMEOUT"];
+        [strongSelf publishBroadcastState];
+    });
+}
+
+- (void) requestAdvertising:(CBPeripheralManager *)peripheral {
+    if (peripheral.isAdvertising) {
+        [peripheral stopAdvertising];
+    }
+    self.advertiseRequestInFlight = YES;
+    [peripheral startAdvertising:self.beaconPeripheralData];
+}
+
+- (void) failPendingBroadcastWithMessage:(NSString *)message {
+    // Any armed start timeout and queued request now belong to no call.
+    self.broadcastAttempt++;
+    self.advertiseRequestQueued = NO;
+    self.shouldStartAdvertise = NO;
+    FlutterResult pending = self.flutterBroadcastResult;
+    self.flutterBroadcastResult = nil;
+    if (pending) {
+        pending([FlutterError errorWithCode:@"Broadcast" message:message details:nil]);
+    }
+}
+
+- (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar>*)registrar {
+    // Nothing can stop the advertisement once this engine is gone.
+    [self failPendingBroadcastWithMessage:@"Flutter engine was detached before broadcasting started"];
+    [self.peripheralManager stopAdvertising];
+    self.broadcastStateSink = nil;
+}
+
+- (void) publishBroadcastState {
+    BOOL state = self.peripheralManager.isAdvertising;
+    if (state == self.publishedBroadcastState) {
+        return;
+    }
+    self.publishedBroadcastState = state;
+    if (self.broadcastStateSink) {
+        self.broadcastStateSink(@(state));
+    }
 }
 
 ///------------------------------------------------------------
@@ -632,29 +768,68 @@
 ///------------------------------------------------------------
 
 - (void)peripheralManagerDidUpdateState:(CBPeripheralManager *)peripheral {
-    switch (peripheral.state) {
-        case CBPeripheralManagerStatePoweredOn:
-            if (self.shouldStartAdvertise) {
-                [peripheral startAdvertising:self.beaconPeripheralData];
-                self.shouldStartAdvertise = NO;
-            }
-            break;
-        default:
-            break;
+    // Core Bluetooth stops advertising on its own when it leaves the powered-on state,
+    // and drops any unanswered startAdvertising request with it.
+    if (peripheral.state != CBManagerStatePoweredOn) {
+        self.advertiseRequestInFlight = NO;
+        self.advertiseRequestQueued = NO;
+        [self publishBroadcastState];
+    }
+    if (self.shouldStartAdvertise && self.flutterBroadcastResult) {
+        [self advertiseWhenPoweredOn:peripheral];
     }
 }
 
 - (void)peripheralManagerDidStartAdvertising:(CBPeripheralManager *)peripheral error:(nullable NSError *)error {
-    if (!self.flutterBroadcastResult) {
+    self.advertiseRequestInFlight = NO;
+    if (self.advertiseRequestQueued) {
+        // This answers an earlier request: drop it and issue the queued one.
+        self.advertiseRequestQueued = NO;
+        if (!error) {
+            [peripheral stopAdvertising];
+        }
+        [self publishBroadcastState];
+        if (self.flutterBroadcastResult) {
+            [self requestAdvertising:peripheral];
+        }
         return;
     }
-    
-    if (error) {
-        self.flutterBroadcastResult([FlutterError errorWithCode:@"Broadcast" message:error.localizedDescription details:error]);
-    } else {
-        self.flutterBroadcastResult(@(peripheral.isAdvertising));
+
+    FlutterResult pending = self.flutterBroadcastResult;
+    if (!pending) {
+        // Answered after a timeout, stop or detach: never leave it advertising unowned.
+        if (!error) {
+            [peripheral stopAdvertising];
+        }
+        return;
     }
     self.flutterBroadcastResult = nil;
+    self.broadcastAttempt++;
+
+    if (error) {
+        // NSError is not encodable by the standard message codec; send its description only.
+        pending([FlutterError errorWithCode:@"Broadcast" message:error.localizedDescription details:nil]);
+    } else {
+        [self publishBroadcastState];
+        pending(@(peripheral.isAdvertising));
+    }
+}
+
+@end
+
+@implementation FBBroadcastStateHandler
+
+- (FlutterError * _Nullable)onListenWithArguments:(id _Nullable)arguments
+                                       eventSink:(FlutterEventSink)events {
+    DchsFlutterBeaconPlugin *plugin = self.plugin;
+    plugin.broadcastStateSink = events;
+    events(@(plugin.peripheralManager.isAdvertising));
+    return nil;
+}
+
+- (FlutterError * _Nullable)onCancelWithArguments:(id _Nullable)arguments {
+    self.plugin.broadcastStateSink = nil;
+    return nil;
 }
 
 @end
