@@ -1,10 +1,7 @@
-# Dchs Flutter Beacon
+# Flutter-Beacon
 
 
-[![Pub](https://img.shields.io/pub/v/dchs_flutter_beacon.svg)](https://pub.dev/packages/dchs_flutter_beacon) 
-[![GitHub](https://img.shields.io/github/license/dariocavada/dchs_flutter_beacon.svg?color=2196F3)](https://github.com/dariocavada/dchs_flutter_beacon/blob/master/LICENSE) 
-
-[Flutter plugin](https://pub.dev/packages/dchs_flutter_beacon/) to work with iBeacons.  
+A Flutter plugin to work with iBeacons.
 
 Hybrid iBeacon scanner and transmitter plugin for Flutter. Supports Android API 21+ and iOS 13+.
 
@@ -21,7 +18,13 @@ Add to pubspec.yaml:
 
 ```yaml
 dependencies:
-  dchs_flutter_beacon: ^0.6.8
+  vista_flutter_beacon: ^0.7.0
+```
+
+Import the package in your Dart code:
+
+```dart
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
 ```
 
 ### Setup specific for Android
@@ -300,5 +303,6 @@ flutter run
 
 Flutter Beacon plugin originally was developed by Eyro Labs. 
 
-DCHS Flutter Beacon is an updated version of the original plugin, now ported to Kotlin by Dario Cavada. 
-For inquiries or support, feel free to reach out at dario.cavada.lab@gmail.com (https://www.suggesto.eu)
+DCHS Flutter Beacon is an updated version of the original plugin, ported to Kotlin by Dario Cavada.
+
+Flutter-Beacon is a fork maintained in the [Vista repository](https://github.com/vista-ti/Vista.Flutter.Beacon).

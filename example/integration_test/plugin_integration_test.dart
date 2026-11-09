@@ -9,7 +9,7 @@
 //import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 
-//import 'package:dchs_flutter_beacon/dchs_flutter_beacon.dart';
+//import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();

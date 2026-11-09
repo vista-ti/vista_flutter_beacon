@@ -1,6 +1,6 @@
 # dchs_flutter_beacon_example
 
-Example application for `dchs_flutter_beacon`.
+Example application for `vista_flutter_beacon`.
 
 It demonstrates:
 

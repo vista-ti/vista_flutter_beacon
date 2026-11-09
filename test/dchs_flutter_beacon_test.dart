@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
-import 'package:dchs_flutter_beacon/dchs_flutter_beacon.dart';
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -365,7 +365,7 @@ void main() {
     });
 
     test('didExitRegion', () async {
-      final result = await stream.elementAt(2);
+      final result = await stream.elementAt(1);
 
       expect(result.region, isNotNull);
       expect(result.region.identifier, 'onExit');
@@ -378,7 +378,7 @@ void main() {
     });
 
     test('didDetermineStateForRegion', () async {
-      final result = await stream.elementAt(3);
+      final result = await stream.elementAt(2);
 
       expect(result.region, isNotNull);
       expect(result.region.identifier, 'onDetermine');
