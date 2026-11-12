@@ -1,7 +1,7 @@
 name: vista_flutter_beacon
 description: "A Flutter plugin for scanning, monitoring, and broadcasting iBeacons on Android and iOS."
 version: 0.7.0
-repository: https://github.com/vista-ti/Vista.Flutter.Beacon
+repository: https://github.com/vista-ti/vista_flutter_beacon
 
 environment:
   sdk: ^3.9.0
