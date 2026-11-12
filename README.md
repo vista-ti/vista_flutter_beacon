@@ -1,32 +1,59 @@
-# Dchs Flutter Beacon
+# Vista Flutter Beacon
 
+[![pub package](https://img.shields.io/pub/v/vista_flutter_beacon.svg)](https://pub.dev/packages/vista_flutter_beacon)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-[![Pub](https://img.shields.io/pub/v/dchs_flutter_beacon.svg)](https://pub.dev/packages/dchs_flutter_beacon) 
-[![GitHub](https://img.shields.io/github/license/dariocavada/dchs_flutter_beacon.svg?color=2196F3)](https://github.com/dariocavada/dchs_flutter_beacon/blob/master/LICENSE) 
+Flutter plugin to **scan for and transmit as iBeacons** on Android and iOS.
 
-[Flutter plugin](https://pub.dev/packages/dchs_flutter_beacon/) to work with iBeacons.  
+* **Ranging**: get the list of nearby beacons and their estimated distance, continuously.
+* **Monitoring**: get notified when the device enters or leaves a beacon region.
+* **Broadcasting**: turn the device itself into an iBeacon.
+* **Permissions and settings**: check and request location and Bluetooth permissions, and open the
+  system settings when something is disabled.
 
-Hybrid iBeacon scanner and transmitter plugin for Flutter. Supports Android API 21+ and iOS 13+.
+Android uses the [Android Beacon Library](https://github.com/AltBeacon/android-beacon-library);
+iOS uses [Core Location](https://developer.apple.com/documentation/corelocation/) and
+[Core Bluetooth](https://developer.apple.com/documentation/corebluetooth/).
 
-Features:
+`vista_flutter_beacon` is a maintained continuation of
+[`dchs_flutter_beacon`](https://pub.dev/packages/dchs_flutter_beacon), itself based on Eyro Labs'
+`flutter_beacon`. See [Migrating from `dchs_flutter_beacon`](#migrating-from-dchs_flutter_beacon).
 
-* Automatic permission management
-* Ranging iBeacons  
-* Monitoring iBeacons
-* Transmit as iBeacon
+## Platform support
+
+| Platform | Minimum version | Ranging | Monitoring | Broadcasting |
+|----------|-----------------|:-------:|:----------:|:------------:|
+| Android  | API 21          | ✅      | ✅         | ✅ (devices with BLE advertising) |
+| iOS      | 13.0            | ✅      | ✅         | ✅ (foreground only) |
+
+Beacons are only detected on **physical devices**: Bluetooth is not available on emulators or the iOS Simulator.
 
 ## Installation
 
-Add to pubspec.yaml:
+```sh
+flutter pub add vista_flutter_beacon
+```
+
+Or add it to `pubspec.yaml` manually:
 
 ```yaml
 dependencies:
-  dchs_flutter_beacon: ^0.6.8
+  vista_flutter_beacon: ^0.7.0
 ```
 
-### Setup specific for Android
+Then import it:
 
-Add the following permissions to your `AndroidManifest.xml`:
+```dart
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
+```
+
+The plugin exposes a single entry point, the top-level `flutterBeacon` object.
+
+## Platform setup
+
+### Android
+
+Add the permissions your app needs to `android/app/src/main/AndroidManifest.xml`:
 
 ```xml
 <!-- Required for BLE scanning on Android 6+ -->
@@ -41,21 +68,18 @@ Add the following permissions to your `AndroidManifest.xml`:
 <!-- Optional: background scanning -->
 <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
-<!-- Optional: transmitting as iBeacon -->
+<!-- Optional: transmitting as iBeacon on Android 12+ -->
 <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
 ```
 
-> **Important:** on Android 12+ the plugin currently expects both `ACCESS_FINE_LOCATION`
-> and `BLUETOOTH_SCAN` for scanning. On Android 6 to 11 it expects `ACCESS_FINE_LOCATION`.
+> **Important:** on Android 12+ the plugin expects both `ACCESS_FINE_LOCATION` and `BLUETOOTH_SCAN`
+> for scanning. On Android 6 to 11 it expects `ACCESS_FINE_LOCATION`.
 
-In addition to declaring permissions in the manifest you must also request them at runtime.
-The plugin can handle this automatically with `initializeAndCheckScanning`, or you can call
-`flutterBeacon.requestAuthorization` explicitly before starting a scan.
+Declaring permissions is not enough: they must also be granted at runtime. The plugin can request
+them for you with `initializeAndCheckScanning`, or you can call `requestAuthorization` yourself.
 
-#### Location services must be enabled
-
-Android requires device **Location Services** to be turned on for BLE scanning, even when
-Bluetooth permissions are granted. You can check and prompt the user with:
+Android also requires the device **Location Services** to be turned on for BLE scanning, even when
+all permissions are granted:
 
 ```dart
 final locationEnabled = await flutterBeacon.checkLocationServicesIfEnabled;
@@ -64,180 +88,94 @@ if (!locationEnabled) {
 }
 ```
 
-Refer to the example app for a complete setup flow.
+### iOS
 
-#### Android Troubleshooting
-
-**Beacons not detected at all (especially from iOS simulator apps)**
-
-1. Make sure `ACCESS_FINE_LOCATION` is declared in `AndroidManifest.xml` **and** granted at runtime.
-2. Verify that device Location Services (GPS) are switched **on** — Bluetooth scanning on Android
-   depends on Location Services being enabled.
-3. On Android 12+ also ensure `BLUETOOTH_SCAN` is granted at runtime.
-4. Try scanning with an **unfiltered region** first to confirm that iBeacon packets are visible
-   at all, before filtering by UUID:
-
-```dart
-// Android: scan all iBeacons without UUID filter
-final regions = [Region(identifier: 'all-beacons')];
-_streamRanging = flutterBeacon.ranging(regions).listen((result) { ... });
-```
-
-5. Confirm that the iOS simulator app is actually advertising. Use a generic BLE scanner such as
-   **nRF Connect** on the same Android device to check whether the BLE packets are visible.
-6. If detection is inconsistent, try enabling the tracking cache so beacons are not immediately
-   dropped between scan windows:
-
-```dart
-await flutterBeacon.setUseTrackingCache(true);
-await flutterBeacon.setMaxTrackingAge(10000); // keep beacons for 10 s
-```
-
-7. On some devices, disabling **"Bluetooth A2DP Hardware Offload"** in Developer Options improves
-   BLE advertisement detection reliability.
-
-#### iOS 13+ Beacon Visibility Issue
-
-On iOS 13 and later, beacons may only appear briefly before being lost. 
-To mitigate this issue, try increasing the setBetweenScanPeriod parameter to a value greater than 0:
-
-``` dart
-await flutterBeacon.setScanPeriod(1000);
-await flutterBeacon.setBetweenScanPeriod(500);
-```
-
-#### Persistent Beacon Detection Using Cache
-If you want beacons to persistently appear in the results, you can enable the tracking cache and set a maximum tracking age. For example:
-
-``` dart
-await flutterBeacon.setUseTrackingCache(true);
-await flutterBeacon.setMaxTrackingAge(10000);
-```
-
-### Setup specific for iOS
-
-In order to use beacons related features, apps are required to ask the location permission. It's a two step process:
-
-1. Declare the permission the app requires in configuration files
-2. Request the permission to the user when app is running (the plugin can handle this automatically)
-
-The needed permissions in iOS is `when in use`.
-
-For more details about what you can do with each permission, see:  
-https://developer.apple.com/documentation/corelocation/choosing_the_authorization_level_for_location_services
-
-Permission must be declared in `ios/Runner/Info.plist`:
+Beacon features require location permission. Declare the usage descriptions in `ios/Runner/Info.plist`:
 
 ```xml
 <dict>
-  <!-- When in use -->
+  <!-- Required: location while the app is in use -->
   <key>NSLocationWhenInUseUsageDescription</key>
-  <string>Reason why app needs location</string>
-  <!-- Always -->
-  <!-- for iOS 11 + -->
+  <string>Reason why the app needs location</string>
+  <!-- Optional: location in the background (monitoring) -->
   <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-  <string>Reason why app needs location</string>
-  <!-- for iOS 9/10 -->
-  <key>NSLocationAlwaysUsageDescription</key>
-  <string>Reason why app needs location</string>
-  <!-- Bluetooth Privacy -->
-  <!-- for iOS 13 + -->
+  <string>Reason why the app needs location</string>
+  <!-- Required for Bluetooth state and broadcasting -->
   <key>NSBluetoothAlwaysUsageDescription</key>
-  <string>Reason why app needs bluetooth</string>
+  <string>Reason why the app needs Bluetooth</string>
 </dict>
 ```
 
-## iOS Troubleshooting
+`when in use` authorization is enough for ranging and broadcasting. See Apple's guide on
+[choosing the location authorization level](https://developer.apple.com/documentation/corelocation/choosing_the_authorization_level_for_location_services).
 
-* Example code works properly only on **physical device** (bluetooth on simulator is disabled)
-* How to deploy flutter app on iOS device [Instruction](https://flutter.dev/docs/get-started/install/macos)
-* If example code don't works on device (beacons not appear), please make sure that you have enabled <br/> Location and Bluetooth (Settings -> Flutter Beacon) 
+The plugin supports both Swift Package Manager and CocoaPods.
 
-## How-to
+## Usage
 
-Ranging APIs are designed as reactive streams.  
+### Initialize
 
-* The first subscription to the stream will start the ranging
-
-### Initializing Library
+Initialize once before ranging or monitoring. `initializeAndCheckScanning` also requests permissions and
+checks that Bluetooth and location are enabled:
 
 ```dart
 try {
-  // Manual initialization only
-  await flutterBeacon.initializeScanning;
-  
-  // Initialization with permission and settings checks
-  await flutterBeacon.initializeAndCheckScanning;
-} on PlatformException catch(e) {
-  // library failed to initialize, check code and message
+  final ready = await flutterBeacon.initializeAndCheckScanning;
+  if (!ready) {
+    // Permissions denied or Bluetooth/location disabled.
+    return;
+  }
+} on PlatformException catch (e) {
+  // The plugin failed to initialize; check e.code and e.message.
 }
 ```
 
-### Recommended Android startup flow
-
-```dart
-final initialized = await flutterBeacon.initializeAndCheckScanning;
-if (!initialized) {
-  return;
-}
-
-final locationEnabled = await flutterBeacon.checkLocationServicesIfEnabled;
-if (!locationEnabled) {
-  await flutterBeacon.openLocationSettings;
-  return;
-}
-```
+Use `flutterBeacon.initializeScanning` instead to initialize without any permission or settings checks.
 
 ### Ranging beacons
 
-```dart
-final regions = <Region>[];
-
-if (Platform.isIOS) {
-  // iOS platform, at least set identifier and proximityUUID for region scanning
-  regions.add(Region(
-      identifier: 'Apple Airlocate',
-      proximityUUID: 'E2C56DB5-DFFB-48D2-B060-D0F5A71096E0'));
-} else {
-  // android platform, it can ranging out of beacon that filter all of Proximity UUID
-  regions.add(Region(identifier: 'com.beacon'));
-}
-
-// to start ranging beacons
-_streamRanging = flutterBeacon.ranging(regions).listen((RangingResult result) {
-  // result contains a region and list of beacons found
-  // list can be empty if no matching beacons were found in range
-});
-
-// to stop ranging beacons
-_streamRanging.cancel();
-```
-
-### Monitoring beacons
+Ranging is a stream: the first subscription starts scanning, cancelling it stops scanning.
 
 ```dart
-final regions = <Region>[];
+final regions = <Region>[
+  if (Platform.isIOS)
+    // iOS requires at least an identifier and a proximityUUID.
+    Region(
+      identifier: 'Apple AirLocate',
+      proximityUUID: 'E2C56DB5-DFFB-48D2-B060-D0F5A71096E0',
+    )
+  else
+    // Android can range every iBeacon, without a UUID filter.
+    Region(identifier: 'all-beacons'),
+];
 
-if (Platform.isIOS) {
-  // iOS platform, at least set identifier and proximityUUID for region scanning
-  regions.add(Region(
-      identifier: 'Apple Airlocate',
-      proximityUUID: 'E2C56DB5-DFFB-48D2-B060-D0F5A71096E0'));
-} else {
-  // Android platform, it can ranging out of beacon that filter all of Proximity UUID
-  regions.add(Region(identifier: 'com.beacon'));
-}
-
-// to start monitoring beacons
-_streamMonitoring = flutterBeacon.monitoring(regions).listen((MonitoringResult result) {
-  // result contains a region, event type and event state
+final subscription = flutterBeacon.ranging(regions).listen((RangingResult result) {
+  for (final beacon in result.beacons) {
+    print('${beacon.proximityUUID} ${beacon.major}/${beacon.minor} '
+        '${beacon.accuracy} m, rssi ${beacon.rssi}');
+  }
 });
 
-// to stop monitoring beacons
-_streamMonitoring.cancel();
+// Stop ranging.
+await subscription.cancel();
 ```
 
-### Broadcasting as iBeacon
+Each `Beacon` carries `proximityUUID`, `major`, `minor`, `rssi`, `txPower`, `accuracy` (estimated
+distance in meters), its proximity and, on Android, `macAddress`.
+
+### Monitoring regions
+
+```dart
+final subscription = flutterBeacon.monitoring(regions).listen((MonitoringResult result) {
+  // result.monitoringEventType: didEnterRegion, didExitRegion or didDetermineStateForRegion
+  // result.monitoringState: inside, outside or unknown
+  // result.region: the region that triggered the event
+});
+
+await subscription.cancel();
+```
+
+### Broadcasting as an iBeacon
 
 ```dart
 if (await flutterBeacon.isBroadcastSupported()) {
@@ -252,6 +190,7 @@ if (await flutterBeacon.isBroadcastSupported()) {
   );
 }
 
+// Later:
 await flutterBeacon.stopBroadcast();
 ```
 
@@ -262,43 +201,126 @@ await flutterBeacon.stopBroadcast();
 * `txPower` is outside `-128..127`,
 * `identifier` is null or empty on iOS.
 
-On Android, `advertisingMode` defaults to `AdvertisingMode.high` (shortest advertising
-interval, fastest detection). Pass `AdvertisingMode.low` to save battery.
+On Android, `advertisingMode` defaults to `AdvertisingMode.high` (shortest advertising interval,
+fastest detection). Pass `AdvertisingMode.low` to save battery.
 
-Listen to `broadcastingStateChanged()` to know when broadcasting really starts or stops,
-including when the OS stops it because Bluetooth was turned off. The current state is
-emitted first:
+`stopBroadcast()` is safe to call at any time, even when nothing is being broadcast. Calling
+`startBroadcast()` while already broadcasting replaces the advertisement with the new data.
+
+Listen to `broadcastingStateChanged()` to know when broadcasting really starts or stops, including
+when the OS stops it because Bluetooth was turned off. The current state is emitted first:
 
 ```dart
 final subscription = flutterBeacon.broadcastingStateChanged().listen((isBroadcasting) {
-  // update UI
+  // Update the UI.
 });
 ```
 
-## Under the hood
+`startBroadcast()` fails with a `PlatformException` whose `code` tells you why:
 
-* iOS uses native Framework [CoreLocation](https://developer.apple.com/documentation/corelocation/)
-* Android uses the [Android-Beacon-Library](https://github.com/AltBeacon/android-beacon-library) ([Apache License 2.0](https://github.com/AltBeacon/android-beacon-library/blob/master/LICENSE))  
+| Code | Platform | Meaning |
+|------|----------|---------|
+| `BLUETOOTH_OFF` | Android, iOS | Bluetooth is turned off. |
+| `BLUETOOTH_UNAUTHORIZED` | iOS | The app is not allowed to use Bluetooth. |
+| `BLUETOOTH_UNSUPPORTED` | iOS | The device has no Bluetooth LE support. |
+| `BROADCAST_NOT_SUPPORTED` | Android | The device cannot advertise over Bluetooth LE. |
+| `ALREADY_STARTING` | Android, iOS | A previous `startBroadcast()` call has not finished yet. |
+| `START_TIMEOUT` | Android, iOS | The radio did not confirm advertising within 10 seconds. |
+
+### Permissions, Bluetooth and settings
+
+```dart
+final status = await flutterBeacon.authorizationStatus;   // AuthorizationStatus
+final bluetooth = await flutterBeacon.bluetoothState;     // BluetoothState
+await flutterBeacon.requestAuthorization;
+
+flutterBeacon.authorizationStatusChanged().listen((status) { /* ... */ });
+flutterBeacon.bluetoothStateChanged().listen((state) { /* ... */ });
+
+await flutterBeacon.openBluetoothSettings;
+await flutterBeacon.openLocationSettings;
+await flutterBeacon.openApplicationSettings;
+```
+
+### Scan tuning (Android)
+
+These settings only apply on Android. On iOS they are accepted and ignored, so they are safe to call
+from cross-platform code.
+
+```dart
+await flutterBeacon.setScanPeriod(1100);                // foreground scan window, ms
+await flutterBeacon.setBetweenScanPeriod(0);            // pause between foreground scans, ms
+await flutterBeacon.setBackgroundScanPeriod(10000);
+await flutterBeacon.setBackgroundBetweenScanPeriod(0);
+
+// Keep beacons in the results for a while after their last packet.
+await flutterBeacon.setUseTrackingCache(true);
+await flutterBeacon.setMaxTrackingAge(10000);            // ms
+```
+
+## Troubleshooting
+
+### Android: beacons are not detected
+
+1. Check that `ACCESS_FINE_LOCATION` (and `BLUETOOTH_SCAN` on Android 12+) is declared in
+   `AndroidManifest.xml` **and** granted at runtime.
+2. Check that device **Location Services** are on.
+3. Range with an unfiltered region first (`Region(identifier: 'all-beacons')`) to confirm iBeacon
+   packets are visible at all, before filtering by UUID.
+4. Use a generic BLE scanner such as **nRF Connect** on the same device to confirm the beacon is
+   actually advertising.
+5. If beacons appear and disappear between scans, enable the tracking cache
+   (`setUseTrackingCache(true)` and `setMaxTrackingAge(10000)`).
+6. On some devices, disabling **Bluetooth A2DP Hardware Offload** in Developer Options improves
+   detection.
+
+### iOS: beacons appear only briefly
+
+Increase the pause between scans, for example:
+
+```dart
+await flutterBeacon.setScanPeriod(1000);
+await flutterBeacon.setBetweenScanPeriod(500);
+```
+
+Also check that Location and Bluetooth are enabled for the app in **Settings**.
+
+## Migrating from `dchs_flutter_beacon`
+
+The Dart API is the same. Replace the dependency and the import:
+
+```yaml
+dependencies:
+  vista_flutter_beacon: ^0.7.0   # was: dchs_flutter_beacon: ^0.6.x
+```
+
+```dart
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
+```
+
+Behavior changes in 0.7.0 are listed in the [CHANGELOG](CHANGELOG.md). The ones most likely to affect
+existing apps:
+
+* `BeaconBroadcast` now validates its arguments in release builds and throws `ArgumentError`.
+* `advertisingMode` defaults to `AdvertisingMode.high` instead of `AdvertisingMode.low` on Android.
+* `startBroadcast()` reports failures (`BLUETOOTH_OFF`, `START_TIMEOUT`, ...) instead of hanging or
+  silently advertising invalid data.
 
 ## Example app
 
-The example app in [example](example) demonstrates:
+The [example](example) app shows permission and settings checks, ranging, monitoring and broadcasting:
 
-* permission and settings checks
-* ranging and monitoring
-* beacon broadcasting
-
-Run it with:
-
-```bash
+```sh
 cd example
 flutter pub get
 flutter run
 ```
 
-# Author
+## Credits and license
 
-Flutter Beacon plugin originally was developed by Eyro Labs. 
+Originally developed by [Eyro Labs](https://github.com/alann-maulana/flutter_beacon) as `flutter_beacon`,
+then updated and ported to Kotlin by Dario Cavada as `dchs_flutter_beacon`. Maintained by Vista as
+`vista_flutter_beacon`.
 
-DCHS Flutter Beacon is an updated version of the original plugin, now ported to Kotlin by Dario Cavada. 
-For inquiries or support, feel free to reach out at dario.cavada.lab@gmail.com (https://www.suggesto.eu)
+Licensed under the [Apache License 2.0](LICENSE). The Android implementation uses the
+[Android Beacon Library](https://github.com/AltBeacon/android-beacon-library) (Apache License 2.0).
