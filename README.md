@@ -291,7 +291,7 @@ The Dart API is the same. Replace the dependency and the import:
 
 ```yaml
 dependencies:
-  vista_flutter_beacon: ^0.7.0   # was: dchs_flutter_beacon: ^0.6.x
+  vista_flutter_beacon: ^0.7.0
 ```
 
 ```dart
