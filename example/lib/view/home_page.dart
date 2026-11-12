@@ -5,7 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:dchs_flutter_beacon/dchs_flutter_beacon.dart';
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
 import '/controller/requirement_state_controller.dart';
 import '/view/app_broadcasting.dart';
 import '/view/app_scanning.dart';
@@ -32,7 +32,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     listeningState();
   }
 
-  listeningState() async {
+  Future<void> listeningState() async {
     print('Listening to bluetooth state');
     _streamBluetooth = flutterBeacon
         .bluetoothStateChanged()
@@ -42,7 +42,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     });
   }
 
-  checkAllRequirements() async {
+  Future<void> checkAllRequirements() async {
     final bluetoothState = await flutterBeacon.bluetoothState;
     controller.updateBluetoothState(bluetoothState);
     print('BLUETOOTH $bluetoothState');
@@ -214,7 +214,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     );
   }
 
-  handleOpenLocationSettings() async {
+  Future<void> handleOpenLocationSettings() async {
     if (Platform.isAndroid) {
       await flutterBeacon.openLocationSettings;
     } else if (Platform.isIOS) {
@@ -238,7 +238,7 @@ class HomePageState extends State<HomePage> with WidgetsBindingObserver {
     }
   }
 
-  handleOpenBluetooth() async {
+  Future<void> handleOpenBluetooth() async {
     if (Platform.isAndroid) {
       try {
         await flutterBeacon.openBluetoothSettings;

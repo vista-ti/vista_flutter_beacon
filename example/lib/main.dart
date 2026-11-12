@@ -26,7 +26,7 @@ class MainApp extends StatelessWidget {
         primarySwatch: primary,
         appBarTheme: themeData.appBarTheme.copyWith(
           elevation: 0.5,
-          color: Colors.white,
+          backgroundColor: Colors.white,
           actionsIconTheme: themeData.primaryIconTheme.copyWith(
             color: primary,
           ),

@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'dart:async';
 
-import 'package:dchs_flutter_beacon/dchs_flutter_beacon.dart';
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
 import '/controller/requirement_state_controller.dart';
 import 'package:get/get.dart';
 
@@ -39,7 +39,7 @@ class TabScanningState extends State<TabScanning> {
     });
   }
 
-  initScanBeacon() async {
+  Future<void> initScanBeacon() async {
     await flutterBeacon.setScanPeriod(1000);
     await flutterBeacon.setBetweenScanPeriod(500);
     await flutterBeacon.setUseTrackingCache(true);
@@ -111,7 +111,7 @@ class TabScanningState extends State<TabScanning> {
     });
   }
 
-  pauseScanBeacon() async {
+  Future<void> pauseScanBeacon() async {
     _streamRanging?.pause();
     if (_beacons.isNotEmpty) {
       setState(() {

@@ -1,6 +1,9 @@
+/// Public entry point for the Flutter-Beacon plugin.
+library;
+
 import 'dart:async';
 
-import 'dchs_flutter_beacon_platform_interface.dart';
+import 'vista_flutter_beacon_platform_interface.dart';
 import 'src/authorization_status.dart';
 //import 'src/beacon.dart';
 import 'src/beacon_broadcast.dart';

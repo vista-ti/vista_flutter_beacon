@@ -1,5 +1,5 @@
-import 'package:dchs_flutter_beacon/dchs_flutter_beacon.dart';
-import 'package:dchs_flutter_beacon/dchs_flutter_beacon_platform_interface.dart';
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
+import 'package:vista_flutter_beacon/vista_flutter_beacon_platform_interface.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';

@@ -1,5 +1,8 @@
 
 ## [0.7.0]
+* Publish this fork as `vista_flutter_beacon`, with `vista_flutter_beacon.dart` as its primary import.
+* Rename the library files: `dchs_flutter_beacon.dart` is now `vista_flutter_beacon.dart`, and the platform interface and method channel files are now `vista_flutter_beacon_platform_interface.dart` and `vista_flutter_beacon_method_channel.dart`. Imports of the old paths must be updated; class names are unchanged.
+* Update the iOS CocoaPods and Swift Package Manager integration for the new package name.
 * `BeaconBroadcast` now validates its arguments in release builds (previously `assert`-only): UUID format, `major`/`minor` in `0..65535`, `txPower` in `-128..127`, and a non-empty `identifier` on iOS. Invalid values throw `ArgumentError`.
 * **Behavior change:** `advertisingMode` now defaults to `AdvertisingMode.high` instead of `AdvertisingMode.low` for faster detection on Android.
 * Android: the broadcast is now owned by the Flutter engine instead of the Activity. Activity recreation no longer leaves an advertisement that `stopBroadcast()` cannot stop, and detaching the engine stops the advertisement.

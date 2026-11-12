@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:dchs_flutter_beacon/dchs_flutter_beacon.dart';
+import 'package:vista_flutter_beacon/vista_flutter_beacon.dart';
 import '/controller/requirement_state_controller.dart';
 import 'package:get/get.dart';
 
@@ -49,7 +49,7 @@ class TabBroadcastingState extends State<TabBroadcasting> {
     });
   }
 
-  initBroadcastBeacon() async {
+  Future<void> initBroadcastBeacon() async {
     await flutterBeacon.initializeScanning;
   }
 

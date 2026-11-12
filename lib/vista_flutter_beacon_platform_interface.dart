@@ -1,6 +1,6 @@
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
-import 'dchs_flutter_beacon_method_channel.dart';
+import 'vista_flutter_beacon_method_channel.dart';
 import 'src/authorization_status.dart';
 //import 'src/beacon.dart';
 import 'src/beacon_broadcast.dart';
