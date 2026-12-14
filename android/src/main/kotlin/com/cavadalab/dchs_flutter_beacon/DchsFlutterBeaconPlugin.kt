@@ -43,7 +43,9 @@ class DchsFlutterBeaconPlugin : FlutterPlugin, ActivityAware, MethodChannel.Meth
     private var beaconBroadcast: FlutterBeaconBroadcast? = null
     private var platform: FlutterPlatform? = null
 
-    public var flutterResult: MethodChannel.Result? = null
+    private var flutterResult: MethodChannel.Result? = null
+    // Answered when the AltBeacon service connects; kept apart from the permission flow above.
+    private val pendingInitializeResults = mutableListOf<MethodChannel.Result>()
     private var flutterResultBluetooth: MethodChannel.Result? = null
     private var eventSinkLocationAuthorizationStatus: EventChannel.EventSink? = null
 
@@ -55,6 +57,7 @@ class DchsFlutterBeaconPlugin : FlutterPlugin, ActivityAware, MethodChannel.Meth
     override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
         // Nothing can stop the advertisement once this engine is gone.
         beaconBroadcast?.dispose()
+        failPendingInitialize("Flutter engine was detached before the beacon service connected")
         stopBeaconSession()
         teardownChannels()
         clearActivityScopedReferences()
@@ -191,10 +194,23 @@ class DchsFlutterBeaconPlugin : FlutterPlugin, ActivityAware, MethodChannel.Meth
         }
 
         if (result != null) {
-            flutterResult = result
+            pendingInitializeResults.add(result)
         }
         manager.bind(scanner.beaconConsumer)
         return true
+    }
+
+    /** Called by the scanner once the AltBeacon service is connected. */
+    fun onBeaconServiceConnected() {
+        val results = pendingInitializeResults.toList()
+        pendingInitializeResults.clear()
+        results.forEach { it.success(true) }
+    }
+
+    private fun failPendingInitialize(message: String) {
+        val results = pendingInitializeResults.toList()
+        pendingInitializeResults.clear()
+        results.forEach { it.error("Beacon", message, null) }
     }
 
     override fun onMethodCall(@NonNull call: MethodCall, @NonNull result: MethodChannel.Result) {
@@ -309,9 +325,10 @@ class DchsFlutterBeaconPlugin : FlutterPlugin, ActivityAware, MethodChannel.Meth
                 result.success(true)
             }
             "openApplicationSettings" -> {
-                result.notImplemented()
+                result.success(platform!!.openApplicationSettings())
             }
             "close" -> {
+                failPendingInitialize("Scanning was closed before the beacon service connected")
                 stopBeaconSession()
                 result.success(true)
             }
@@ -348,12 +365,12 @@ class DchsFlutterBeaconPlugin : FlutterPlugin, ActivityAware, MethodChannel.Meth
         }
     }
 
-    private fun initializeAndCheck(result: MethodChannel.Result?) {
+    private fun initializeAndCheck(result: MethodChannel.Result) {
         if (platform!!.checkLocationServicesPermission()
             && platform!!.checkBluetoothIfEnabled()
             && platform!!.checkLocationServicesIfEnabled()
         ) {
-            result?.success(true)
+            result.success(true)
             return
         }
 
@@ -362,23 +379,26 @@ class DchsFlutterBeaconPlugin : FlutterPlugin, ActivityAware, MethodChannel.Meth
             !platform!!.checkBluetoothIfEnabled() -> {
                 if (!platform!!.openBluetoothSettings()) {
                     flutterResult = null
-                    result?.error("Beacon", "Activity is required to open Bluetooth settings", null)
+                    result.error("Beacon", "Activity is required to open Bluetooth settings", null)
                 }
             }
             !platform!!.checkLocationServicesPermission() -> {
                 if (!platform!!.requestAuthorization()) {
                     flutterResult = null
-                    result?.error("Beacon", "Activity is required to request permissions", null)
+                    result.error("Beacon", "Activity is required to request permissions", null)
                 }
             }
             !platform!!.checkLocationServicesIfEnabled() -> {
+                // The settings screen reports nothing back, so answer now instead of waiting forever.
+                flutterResult = null
                 platform!!.openLocationSettings()
+                result.error("Beacon", "location services disabled", null)
             }
             else -> {
                 if (bindBeaconConsumer()) {
                     return
                 }
-                result?.success(true)
+                result.success(true)
             }
         }
     }

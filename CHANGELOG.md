@@ -1,4 +1,18 @@
 
+## [0.7.1]
+* Stop publishing the internal `docs/` and `odd/` folders to pub.dev: add a `.pubignore`.
+* iOS: `initializeAndCheckScanning` and `requestAuthorization` now return `true` on success. They previously replied `null`, which Dart read as `false`.
+* iOS: each `initializeAndCheckScanning` and `requestAuthorization` call is answered exactly once. Previously a later Bluetooth or authorization change answered an already completed call again.
+* iOS: `initializeAndCheckScanning` no longer fails with `CLAuthorizationStatusNotDetermined` while the location prompt is still on screen; it completes when the user answers. It also completes when the Bluetooth manager already existed, instead of never returning.
+* iOS: when Info.plist lacks `NSLocationWhenInUseUsageDescription`, or `NSLocationAlwaysAndWhenInUseUsageDescription` while the default authorization type is "always", `initializeAndCheckScanning` and `requestAuthorization` fail with an error naming the missing key, because iOS ignores the request without it.
+* iOS and Android: calls still pending when the plugin detaches from the Flutter engine fail with an error instead of never completing; on Android, `close` also fails a pending `initializeScanning`.
+* iOS: `requestAuthorization` now shows the prompt even when called before `initializeScanning` (it used to return `true` without asking), and answers immediately when the authorization is already decided instead of never returning: `true` when authorized, an error with `CLAuthorizationStatusDenied` or `CLAuthorizationStatusRestricted` otherwise. With Location Services off device-wide it fails with `LocationServicesDisabled`.
+* iOS: `bluetoothStateChanged()` also emits the state change that answers a pending `bluetoothState` call.
+* iOS: `openApplicationSettings` uses `openURL:options:completionHandler:` and returns whether the settings page opened. The deprecated `openURL:` it used no longer opens anything on recent iOS versions.
+* Android: `openApplicationSettings` opens the app's system settings page and returns `true`, or `false` when no settings screen is available. It previously threw `MissingPluginException`.
+* Android: `initializeAndCheckScanning` no longer hangs when location services are off: it opens the location settings and fails with `location services disabled`.
+* Android: `initializeScanning` is no longer answered by the location permission flow, and ranging and monitoring now start when the beacon service connects even if an `initializeScanning` call was pending.
+
 ## [0.7.0]
 * Publish this fork as `vista_flutter_beacon`, with `vista_flutter_beacon.dart` as its primary import.
 * Rename the library files: `dchs_flutter_beacon.dart` is now `vista_flutter_beacon.dart`, and the platform interface and method channel files are now `vista_flutter_beacon_platform_interface.dart` and `vista_flutter_beacon_method_channel.dart`. Imports of the old paths must be updated; class names are unchanged.
