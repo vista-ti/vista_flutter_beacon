@@ -92,6 +92,8 @@ class FlutterBeaconScanner(private val plugin: DchsFlutterBeaconPlugin, context:
             } catch (ignored: RemoteException) {
             }
         }
+        // Forget the regions so a later service reconnect does not restart them unobserved.
+        regionRanging = null
         eventSinkRanging = null
     }
 
@@ -177,6 +179,8 @@ class FlutterBeaconScanner(private val plugin: DchsFlutterBeaconPlugin, context:
             } catch (ignored: RemoteException) {
             }
         }
+        // Forget the regions so a later service reconnect does not restart them unobserved.
+        regionMonitoring = null
         eventSinkMonitoring = null
     }
 
@@ -218,14 +222,10 @@ class FlutterBeaconScanner(private val plugin: DchsFlutterBeaconPlugin, context:
 
     val beaconConsumer = object : BeaconConsumer {
         override fun onBeaconServiceConnect() {
-            
-            if (plugin.flutterResult != null) {
-                plugin.flutterResult?.success(true)
-                plugin.flutterResult = null
-            } else {
-                startRanging()
-                startMonitoring()
-            }
+            plugin.onBeaconServiceConnected()
+            // Both are no-ops while no region is registered.
+            startRanging()
+            startMonitoring()
         }
 
         override fun getApplicationContext(): Context {

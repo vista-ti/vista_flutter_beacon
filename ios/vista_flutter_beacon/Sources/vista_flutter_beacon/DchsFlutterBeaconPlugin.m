@@ -37,7 +37,9 @@
 @property (strong, nonatomic) FBBluetoothStateHandler* bluetoothHandler;
 @property (strong, nonatomic) FBAuthorizationStatusHandler* authorizationHandler;
 
-@property FlutterResult flutterResult;
+// Each pending call is answered exactly once, then removed.
+@property (strong, nonatomic) NSMutableArray *initializeResults;
+@property (strong, nonatomic) NSMutableArray *authorizationResults;
 @property FlutterResult flutterBluetoothResult;
 @property FlutterResult flutterBroadcastResult;
 
@@ -90,6 +92,8 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
         // Earlier versions of flutter_beacon only supported "always" permission,
         // so set this as the default to stay backwards compatible.
         self.defaultLocationAuthorizationType = kCLAuthorizationStatusAuthorizedAlways;
+        self.initializeResults = [NSMutableArray array];
+        self.authorizationResults = [NSMutableArray array];
     }
     return self;
 }
@@ -187,12 +191,25 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
     }
     
     if ([@"requestAuthorization" isEqualToString:call.method]) {
-        if (self.locationManager) {
-            self.flutterResult = result;
-            [self requestDefaultLocationManagerAuthorization];
-        } else {
-            result(@(YES));
+        [self initializeLocationManager];
+        CLAuthorizationStatus status = [CLLocationManager authorizationStatus];
+        if (status == kCLAuthorizationStatusNotDetermined) {
+            if (![CLLocationManager locationServicesEnabled]) {
+                // iOS shows its "turn on Location Services" alert instead of the prompt
+                // and reports no decision, so the call would never complete.
+                result([FlutterError errorWithCode:@"Beacon" message:@"LocationServicesDisabled" details:nil]);
+                return;
+            }
+            [self awaitAuthorizationWithResult:result];
+            return;
         }
+        if (status == kCLAuthorizationStatusAuthorizedWhenInUse &&
+            self.defaultLocationAuthorizationType == kCLAuthorizationStatusAuthorizedAlways) {
+            // iOS may offer the upgrade to "Always"; its outcome reaches authorizationStatusChanged().
+            [self requestDefaultLocationManagerAuthorization];
+        }
+        // The status is already decided, so no delegate callback will answer this call.
+        [self answerResult:result withAuthorizationStatus:status];
         return;
     }
     
@@ -254,8 +271,11 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
     }
     
     if ([@"openApplicationSettings" isEqualToString:call.method]) {
-        [[UIApplication sharedApplication] openURL:[NSURL URLWithString:UIApplicationOpenSettingsURLString]];
-        result(@(YES));
+        // openURL: without options is deprecated and does nothing on recent iOS versions.
+        NSURL *url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:^(BOOL success) {
+            result(@(success));
+        }];
         return;
     }
     
@@ -424,6 +444,15 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
 - (void)detachFromEngineForRegistrar:(NSObject<FlutterPluginRegistrar>*)registrar {
     // Nothing can stop the advertisement once this engine is gone.
     [self failPendingBroadcastWithMessage:@"Flutter engine was detached before broadcasting started"];
+    FlutterError *detached = [FlutterError errorWithCode:@"Beacon"
+                                                 message:@"Flutter engine was detached before the operation completed"
+                                                 details:nil];
+    for (FlutterResult pending in [self takeResults:self.initializeResults]) {
+        pending(detached);
+    }
+    for (FlutterResult pending in [self takeResults:self.authorizationResults]) {
+        pending(detached);
+    }
     [self.peripheralManager stopAdvertising];
     self.broadcastStateSink = nil;
 }
@@ -511,10 +540,120 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
 ///------------------------------------------------------------
 
 - (void) initializeWithResult:(FlutterResult)result {
-    self.flutterResult = result;
-    
+    [self.initializeResults addObject:[result copy]];
+
+    BOOL centralManagerExisted = self.bluetoothManager != nil;
     [self initializeLocationManager];
     [self initializeCentralManager];
+
+    // A new manager answers in its first state update. An existing one will not report
+    // its state again, so settle now unless it is still starting up.
+    if (centralManagerExisted && self.bluetoothManager.state != CBManagerStateUnknown) {
+        [self settleInitializeWithBluetoothState:self.bluetoothManager.state];
+    }
+}
+
+- (NSArray *) takeResults:(NSMutableArray *)results {
+    NSArray *taken = [results copy];
+    [results removeAllObjects];
+    return taken;
+}
+
+- (void) awaitAuthorizationWithResult:(FlutterResult)result {
+    // Without its usage description iOS ignores the request: no prompt, no callback.
+    NSString *missingKey = [self missingLocationUsageDescriptionKey];
+    if (missingKey) {
+        result([FlutterError errorWithCode:@"Beacon"
+                                   message:[NSString stringWithFormat:@"Info.plist is missing %@, so iOS cannot ask for location access", missingKey]
+                                   details:nil]);
+        return;
+    }
+    [self.authorizationResults addObject:[result copy]];
+    [self initializeLocationManager];
+    [self requestDefaultLocationManagerAuthorization];
+}
+
+- (NSString *) missingLocationUsageDescriptionKey {
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    if (!info[@"NSLocationWhenInUseUsageDescription"]) {
+        return @"NSLocationWhenInUseUsageDescription";
+    }
+    if (self.defaultLocationAuthorizationType == kCLAuthorizationStatusAuthorizedAlways &&
+        !info[@"NSLocationAlwaysAndWhenInUseUsageDescription"]) {
+        return @"NSLocationAlwaysAndWhenInUseUsageDescription";
+    }
+    return nil;
+}
+
+- (void) answerResult:(FlutterResult)result withAuthorizationStatus:(CLAuthorizationStatus)status {
+    switch (status) {
+        case kCLAuthorizationStatusAuthorizedAlways:
+        case kCLAuthorizationStatusAuthorizedWhenInUse:
+            result(@(YES));
+            break;
+        case kCLAuthorizationStatusDenied:
+            result([FlutterError errorWithCode:@"Beacon" message:@"CLAuthorizationStatusDenied" details:nil]);
+            break;
+        case kCLAuthorizationStatusRestricted:
+            result([FlutterError errorWithCode:@"Beacon" message:@"CLAuthorizationStatusRestricted" details:nil]);
+            break;
+        default:
+            result([FlutterError errorWithCode:@"Beacon" message:@"CLAuthorizationStatusNotDetermined" details:nil]);
+            break;
+    }
+}
+
+- (void) settleInitializeWithBluetoothState:(CBManagerState)state {
+    NSString *message = nil;
+    switch (state) {
+        case CBManagerStateUnknown:
+            message = @"CBManagerStateUnknown";
+            break;
+        case CBManagerStateResetting:
+            message = @"CBManagerStateResetting";
+            break;
+        case CBManagerStateUnsupported:
+            message = @"CBManagerStateUnsupported";
+            break;
+        case CBManagerStateUnauthorized:
+            message = @"CBManagerStateUnauthorized";
+            break;
+        case CBManagerStatePoweredOff:
+            message = @"CBManagerStatePoweredOff";
+            break;
+        case CBManagerStatePoweredOn: {
+            if (![CLLocationManager locationServicesEnabled]) {
+                message = @"LocationServicesDisabled";
+                break;
+            }
+            CLAuthorizationStatus status = [CLLocationManager authorizationStatus];
+            if (status == kCLAuthorizationStatusNotDetermined) {
+                // The user's answer to the prompt settles pending initializations.
+                NSArray *pending = [self takeResults:self.initializeResults];
+                if (pending.count == 0) {
+                    [self requestDefaultLocationManagerAuthorization];
+                }
+                for (FlutterResult result in pending) {
+                    [self awaitAuthorizationWithResult:result];
+                }
+                return;
+            }
+            if (status == kCLAuthorizationStatusDenied) {
+                message = @"CLAuthorizationStatusDenied";
+            } else if (status == kCLAuthorizationStatusRestricted) {
+                message = @"CLAuthorizationStatusRestricted";
+            }
+            break;
+        }
+    }
+
+    for (FlutterResult result in [self takeResults:self.initializeResults]) {
+        if (message) {
+            result([FlutterError errorWithCode:@"Beacon" message:message details:nil]);
+        } else {
+            result(@(YES));
+        }
+    }
 }
 
 ///------------------------------------------------------------
@@ -522,95 +661,38 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
 ///------------------------------------------------------------
 
 - (void)centralManagerDidUpdateState:(CBCentralManager *)central {
-    NSString *message = nil;
-    switch(central.state) {
-        case CBManagerStateUnknown:
-            if (self.flutterBluetoothResult) {
-                self.flutterBluetoothResult(@"STATE_UNKNOWN");
-                self.flutterBluetoothResult = nil;
-                return;
-            }
-            message = @"CBManagerStateUnknown";
-            if (self.flutterEventSinkBluetooth) {
-                self.flutterEventSinkBluetooth(@"STATE_UNKNOWN");
-            }
-            break;
+    NSString *state;
+    switch (central.state) {
         case CBManagerStateResetting:
-            if (self.flutterBluetoothResult) {
-                self.flutterBluetoothResult(@"STATE_RESETTING");
-                self.flutterBluetoothResult = nil;
-                return;
-            }
-            message = @"CBManagerStateResetting";
-            if (self.flutterEventSinkBluetooth) {
-                self.flutterEventSinkBluetooth(@"STATE_RESETTING");
-            }
+            state = @"STATE_RESETTING";
             break;
         case CBManagerStateUnsupported:
-            if (self.flutterBluetoothResult) {
-                self.flutterBluetoothResult(@"STATE_UNSUPPORTED");
-                self.flutterBluetoothResult = nil;
-                return;
-            }
-            message = @"CBManagerStateUnsupported";
-            if (self.flutterEventSinkBluetooth) {
-                self.flutterEventSinkBluetooth(@"STATE_UNSUPPORTED");
-            }
+            state = @"STATE_UNSUPPORTED";
             break;
         case CBManagerStateUnauthorized:
-            if (self.flutterBluetoothResult) {
-                self.flutterBluetoothResult(@"STATE_UNAUTHORIZED");
-                self.flutterBluetoothResult = nil;
-                return;
-            }
-            message = @"CBManagerStateUnauthorized";
-            if (self.flutterEventSinkBluetooth) {
-                self.flutterEventSinkBluetooth(@"STATE_UNAUTHORIZED");
-            }
+            state = @"STATE_UNAUTHORIZED";
             break;
         case CBManagerStatePoweredOff:
-            if (self.flutterBluetoothResult) {
-                self.flutterBluetoothResult(@"STATE_OFF");
-                self.flutterBluetoothResult = nil;
-                return;
-            }
-            message = @"CBManagerStatePoweredOff";
-            if (self.flutterEventSinkBluetooth) {
-                self.flutterEventSinkBluetooth(@"STATE_OFF");
-            }
+            state = @"STATE_OFF";
             break;
         case CBManagerStatePoweredOn:
-            if (self.flutterBluetoothResult) {
-                self.flutterBluetoothResult(@"STATE_ON");
-                self.flutterBluetoothResult = nil;
-                return;
-            }
-            if (self.flutterEventSinkBluetooth) {
-                self.flutterEventSinkBluetooth(@"STATE_ON");
-            }
-            if ([CLLocationManager locationServicesEnabled]) {
-                if ([CLLocationManager authorizationStatus] == kCLAuthorizationStatusNotDetermined) {
-                    [self requestDefaultLocationManagerAuthorization];
-                    return;
-                } else if ([CLLocationManager authorizationStatus] == kCLAuthorizationStatusDenied) {
-                    message = @"CLAuthorizationStatusDenied";
-                } else if ([CLLocationManager authorizationStatus] == kCLAuthorizationStatusRestricted) {
-                    message = @"CLAuthorizationStatusRestricted";
-                } else {
-                    // manage scanning
-                }
-            } else {
-                message = @"LocationServicesDisabled";
-            }
+            state = @"STATE_ON";
+            break;
+        case CBManagerStateUnknown:
+        default:
+            state = @"STATE_UNKNOWN";
+            break;
     }
-    
-    if (self.flutterResult) {
-        if (message) {
-            self.flutterResult([FlutterError errorWithCode:@"Beacon" message:message details:nil]);
-        } else {
-            self.flutterResult(nil);
-        }
+
+    if (self.flutterBluetoothResult) {
+        FlutterResult pending = self.flutterBluetoothResult;
+        self.flutterBluetoothResult = nil;
+        pending(state);
     }
+    if (self.flutterEventSinkBluetooth) {
+        self.flutterEventSinkBluetooth(state);
+    }
+    [self settleInitializeWithBluetoothState:central.state];
 }
 
 ///------------------------------------------------------------
@@ -630,7 +712,6 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
 }
 
 - (void)locationManager:(CLLocationManager *)manager didChangeAuthorizationStatus:(CLAuthorizationStatus)status {
-    NSString *message = nil;
     switch (status) {
         case kCLAuthorizationStatusAuthorizedAlways:
             if (self.flutterEventSinkAuthorization) {
@@ -648,28 +729,26 @@ static const NSTimeInterval kBroadcastStartTimeout = 10.0;
             if (self.flutterEventSinkAuthorization) {
                 self.flutterEventSinkAuthorization(@"DENIED");
             }
-            message = @"CLAuthorizationStatusDenied";
             break;
         case kCLAuthorizationStatusRestricted:
             if (self.flutterEventSinkAuthorization) {
                 self.flutterEventSinkAuthorization(@"RESTRICTED");
             }
-            message = @"CLAuthorizationStatusRestricted";
             break;
         case kCLAuthorizationStatusNotDetermined:
             if (self.flutterEventSinkAuthorization) {
                 self.flutterEventSinkAuthorization(@"NOT_DETERMINED");
             }
-            message = @"CLAuthorizationStatusNotDetermined";
             break;
     }
-    
-    if (self.flutterResult) {
-        if (message) {
-            self.flutterResult([FlutterError errorWithCode:@"Beacon" message:message details:nil]);
-        } else {
-            self.flutterResult(nil);
-        }
+
+    // This delegate also fires when the manager is created and while the prompt is up
+    // (not determined): only a decided status answers pending requests.
+    if (status == kCLAuthorizationStatusNotDetermined) {
+        return;
+    }
+    for (FlutterResult result in [self takeResults:self.authorizationResults]) {
+        [self answerResult:result withAuthorizationStatus:status];
     }
 }
 
