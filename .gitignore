@@ -31,3 +31,7 @@ no-git/
 build/
 
 todo-internal-no-git.md
+
+# FVM Version Cache
+.fvm/
+/.atl

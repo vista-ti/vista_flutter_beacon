@@ -12,6 +12,10 @@
 * Android: `openApplicationSettings` opens the app's system settings page and returns `true`, or `false` when no settings screen is available. It previously threw `MissingPluginException`.
 * Android: `initializeAndCheckScanning` no longer hangs when location services are off: it opens the location settings and fails with `location services disabled`.
 * Android: `initializeScanning` is no longer answered by the location permission flow, and ranging and monitoring now start when the beacon service connects even if an `initializeScanning` call was pending.
+* Lower the minimum supported SDK to Dart 3.5 / Flutter 3.24. Newer SDKs remain supported.
+* Android: configure the Kotlin JVM target per compile task so the plugin builds with Kotlin Gradle Plugin 1.8+ as well as 2.x.
+* Android: apply the `kotlin-android` plugin explicitly. Older Flutter Gradle tooling does not add it, so the plugin's Kotlin sources were not compiled and `DchsFlutterBeaconPlugin` could not be found.
+* Exclude the local `.fvm/` and `.vscode/` folders from the published package.
 
 ## [0.7.0]
 * Publish this fork as `vista_flutter_beacon`, with `vista_flutter_beacon.dart` as its primary import.

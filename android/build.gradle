@@ -22,6 +22,7 @@ allprojects {
 }
 
 apply plugin: "com.android.library"
+apply plugin: "kotlin-android"
 
 android {
     if (project.android.hasProperty("namespace")) {
@@ -67,8 +68,10 @@ android {
     }
 }
 
-kotlin {
+// Task-level compilerOptions works on Kotlin Gradle Plugin 1.8+ and 2.x,
+// unlike the top-level `kotlin { compilerOptions }` block (2.0+ only).
+tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
     compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }

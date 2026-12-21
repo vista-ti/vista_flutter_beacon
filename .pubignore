@@ -6,6 +6,8 @@
 /odd/
 /.atl/
 /.codegraph/
+/.fvm/
+/.vscode/
 
 # Miscellaneous
 *.class
