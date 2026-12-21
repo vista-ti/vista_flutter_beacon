@@ -121,9 +121,9 @@ class MethodChannelDchsFlutterBeacon extends DchsFlutterBeaconPlatform {
   }
 
   @override
-  Future<bool> setMaxTrackingAge(int maxTrackingAge) async {
+  Future<bool> setMaxTrackingAge(int age) async {
     return await _methodChannel
-        .invokeMethod('setMaxTrackingAge', {"maxTrackingAge": maxTrackingAge});
+        .invokeMethod('setMaxTrackingAge', {"maxTrackingAge": age});
   }
 
   @override
